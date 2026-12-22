@@ -5,7 +5,7 @@ const make=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.classNa
 function image(p){const img=make('img');img.src=p.image;img.alt=p.name;img.loading='lazy';img.addEventListener('error',()=>{const f=make('div','fallback',p.name);img.replaceWith(f)},{once:true});return img}
 let category='All',cart=[];
 try{const saved=JSON.parse(localStorage.getItem('kattapai-cart')||'[]');cart=saved.filter(i=>products.some(p=>p.id===i.id&&p.sizes.includes(i.size))&&Number.isInteger(i.qty)&&i.qty>0&&i.qty<=20)}catch{}
-let selected=null,history=[],busy=false;
+let selected=null,history=[],busy=false,photo=null,preparing=false,photoGeneration=0;
 function show(id){document.querySelectorAll('dialog[open]').forEach(d=>d.close());$(id).showModal()}
 function toast(message){$('toast').textContent=message;$('toast').style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>$('toast').style.display='none',2200)}
 function render(){let list=products.filter(p=>(category==='All'||p.category===category)&&[p.name,p.category,p.color,p.tag,p.description].join(' ').toLowerCase().includes($('search').value.trim().toLowerCase()));
@@ -22,12 +22,60 @@ $('cart-open').onclick=()=>show('cart-modal');$('checkout').onclick=()=>{$('chec
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
 for(const id of ['ai-open','hero-ai','banner-ai'])$(id).onclick=()=>show('ai-modal');
 function message(text,role){const e=make('div','message '+role,text);$('messages').append(e);$('messages').scrollTop=$('messages').scrollHeight;return e}
-message('Hi! I’m your KATTAPAI AI stylist. Tell me your occasion, preferred style, size or budget, and I’ll suggest pieces from our collection.','assistant');
+message('Hi! I’m your KATTAPAI AI stylist. Upload a photo for personalized styling, or tell me your occasion, preferred style, size or budget. I’ll suggest pieces from our collection.','assistant');
 function recs(ids){for(const id of ids){const p=products.find(x=>x.id===id);if(!p)continue;const b=make('button','rec');const text=make('div');text.append(make('strong','',p.name),make('small','',money(p.price)+' · View product'));b.append(image(p),text);b.onclick=()=>detail(p);$('messages').append(b)}$('messages').scrollTop=$('messages').scrollHeight}
-async function send(text){if(busy||!text.trim())return;busy=true;const input=$('chat-input');input.value='';input.disabled=true;$('chat-form').querySelector('button').disabled=true;$('suggestions').querySelectorAll('button').forEach(b=>b.disabled=true);
-message(text,'user');const waiting=message('Finding your style…','assistant');
-try{const response=await fetch('/api/stylist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:[...history,{role:'user',content:text}].slice(-9)})});const data=await response.json();if(!response.ok)throw new Error(data.error||'The stylist is unavailable. Try again.');waiting.textContent=data.reply;history.push({role:'user',content:text},{role:'assistant',content:data.reply});history=history.slice(-8);recs(data.productIds||[])}
-catch(error){waiting.textContent=error.message==='Failed to fetch'?'Could not connect to the stylist. Please try again.':error.message}
-finally{busy=false;input.disabled=false;$('chat-form').querySelector('button').disabled=false;$('suggestions').querySelectorAll('button').forEach(b=>b.disabled=false);if($('ai-modal').open)input.focus()}}
+
+function clearPhoto(){
+  photoGeneration++;preparing=false;photo=null;
+  $('photo-input').value='';$('photo-thumb').removeAttribute('src');$('photo-preview').hidden=true;$('photo-consent-row').hidden=true;$('photo-consent').checked=false;$('photo-status').textContent='';syncControls();
+}
+function syncControls(){
+  $('photo-select').disabled=busy||preparing;
+  $('photo-remove').disabled=busy;
+  $('photo-consent').disabled=busy;
+  $('chat-input').disabled=busy;
+  $('chat-form').querySelector('button').disabled=busy||preparing||(!!photo&&!$('photo-consent').checked);
+  $('suggestions').querySelectorAll('button').forEach(b=>b.disabled=busy||preparing||(!!photo&&!$('photo-consent').checked));
+}
+$('photo-select').onclick=()=>$('photo-input').click();
+$('photo-remove').onclick=clearPhoto;
+$('photo-consent').onchange=syncControls;
+$('photo-input').onchange=async()=>{
+  const file=$('photo-input').files[0];if(!file)return;
+  clearPhoto();const generation=photoGeneration;
+  if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>10_000_000){$('photo-status').textContent='Choose a JPG, PNG or WebP image under 10 MB.';return}
+  preparing=true;syncControls();$('photo-status').textContent='Preparing photo…';
+  let url;
+  try {
+    url=URL.createObjectURL(file);
+    const img=new Image();img.src=url;await img.decode();
+    if(img.naturalWidth*img.naturalHeight>50_000_000)throw Error('Image is too large. Choose a smaller photo.');
+    const scale=Math.min(1,1440/Math.max(img.naturalWidth,img.naturalHeight));
+    const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+    const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    let encoded=canvas.toDataURL('image/jpeg',0.82);
+    if(encoded.length>2_350_000)encoded=canvas.toDataURL('image/jpeg',0.58);
+    if(encoded.length>2_350_000||!encoded.startsWith('data:image/jpeg;base64,'))throw Error('Photo could not be compressed. Try a smaller image.');
+    if(generation!==photoGeneration)return;
+    photo=encoded;$('photo-thumb').src=encoded;$('photo-preview').hidden=false;$('photo-consent-row').hidden=false;$('photo-status').textContent='Photo stays on this page until you send it.';
+  } catch(e){if(generation===photoGeneration)$('photo-status').textContent=e.message||'Unable to open image.'}
+  finally{if(url)URL.revokeObjectURL(url);if(generation===photoGeneration){preparing=false;syncControls()}}
+};
+$('ai-modal').addEventListener('close',()=>{if(!busy)clearPhoto()});
+async function send(text){
+  if(busy||preparing||(!text.trim()&&!photo))return;
+  if(photo&&!$('photo-consent').checked){$('photo-status').textContent='Please consent before sending the photo.';return}
+  const attached=photo;const question=text.trim()||'Suggest an outfit based on the visible style in my photo. Ask me for budget, size and preferences if needed.';
+  busy=true;syncControls();const input=$('chat-input');input.value='';
+  message(attached?question+' (Photo attached)':question,'user');const waiting=message(attached?'Analyzing your photo and matching styles…':'Finding your style…','assistant');
+  try{
+    const payload={messages:[...history,{role:'user',content:question}].slice(-9)};
+    if(attached){payload.photo=attached;payload.photoConsent=true}
+    const response=await fetch('/api/stylist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+    const data=await response.json();if(!response.ok)throw new Error(data.error||'The stylist is unavailable. Try again.');
+    waiting.textContent=data.reply;history.push({role:'user',content:question},{role:'assistant',content:data.reply});history=history.slice(-8);recs(data.productIds||[]);
+  } catch(error){waiting.textContent=error.message==='Failed to fetch'?'Could not connect to the stylist. Please try again.':error.message;input.value=text}
+  finally{busy=false;clearPhoto();syncControls();if($('ai-modal').open)input.focus()}
+}
 $('chat-form').onsubmit=e=>{e.preventDefault();send($('chat-input').value.trim())};$('suggestions').querySelectorAll('button').forEach(b=>b.onclick=()=>send(b.textContent));
-render();updateCart();
+render();updateCart();syncControls();

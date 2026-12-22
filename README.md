@@ -1,57 +1,51 @@
-# KATTAPAI — AI fashion store
+# KATTAPAI — Vision Stylist 2.0
 
-A responsive fashion storefront with a locally persisted cart, catalog search and category filters, size selection, product details and a personal shopping assistant. Prices are sample Indian rupee prices; product images are illustrative external Unsplash images and should be replaced with your own licensed catalog imagery before publication.
+This upgrade preserves the existing KATTAPAI store, product catalog, search, filters, size selection, browser-persisted cart and demo checkout. The AI stylist supports text chat and optional photo analysis using the OpenAI Responses API. OpenRouter is an optional text-only fallback. No npm dependencies.
 
-## Tech stack
-HTML, CSS, native JavaScript, Node.js, Vercel Functions, OpenRouter. No third-party npm dependencies. The lightweight MVP deliberately doesn't use Next.js or Tailwind, so you can understand the entire project and deploy it without installing frontend packages.
+## Local setup (Windows PowerShell)
 
-## Run locally (Windows / VS Code)
-1. Extract this archive and open the `kattapai` folder in VS Code.
-2. Install Node.js 22 or later from https://nodejs.org/.
-3. Create an OpenRouter API key at https://openrouter.ai/keys. Never send your key to a chat or put it in public JavaScript.
-4. Open the VS Code terminal and run `Copy-Item .env.example .env.local` in PowerShell (macOS/Linux: `cp .env.example .env.local`).
-5. Open .env.local and paste your own key after OPENROUTER_API_KEY=. The default model is openrouter/free; free models have quotas and availability limits.
-6. Run `npm run dev`.
-7. Open http://localhost:3000. Browse the products, choose a size, add to bag, and use AI Stylist.
+1. Open the extracted project folder containing package.json in VS Code. Install Node.js 22+.
+2. Create an OpenAI API key at https://platform.openai.com/api-keys and set up API billing at https://platform.openai.com/settings/organization/billing/overview. ChatGPT subscriptions do not include API credits.
+3. Run `Copy-Item .env.example .env.local` (only if .env.local does not already exist).
+4. Edit .env.local, never .env.example. Set OPENAI_API_KEY to the real key. OPENAI_MODEL defaults to gpt-4o-mini (vision-capable); it can be changed to a compatible model. For optional text fallback configure OPENROUTER_API_KEY and OPENROUTER_MODEL.
+5. Run `npm run dev`. Open http://localhost:3000.
+6. Open AI Stylist, add a JPG/PNG/WebP photo, confirm the consent checkbox, and ask for a look. The browser prepares a compressed JPEG (maximum 1440 pixels on longest edge), then uploads it only when sent. Try "Recommend an outfit under ₹2,000 for college." Inspect the actual clickable product cards.
 
-If the AI is unavailable, check your API key, quota, model and internet connection. No AI responses are simulated: the route makes a real server-side HTTPS request only once configured. The cart works even without the API key.
+## Update the existing GitHub + Vercel project
 
-## Deploy via Vercel
-1. With the terminal open inside the project folder (the folder containing package.json and vercel.json), run:
-   - git init
-   - git add .
-   - git commit -m "Initial KATTAPAI fashion store"
-   - git branch -M main
-2. Create an empty PRIVATE GitHub repository named `kattapai` at https://github.com/new.
-3. Replace YOUR_USERNAME and YOUR_REPO below, then run:
-   - git remote add origin https://github.com/YOUR_USERNAME/YOUR_REPO.git
-   - git push -u origin main
-4. Open https://vercel.com/new, import your repository, and choose the Other framework preset if necessary. The project's vercel.json already specifies the public directory and API function.
-5. Add these environment variables in the Vercel import screen:
-   - OPENROUTER_API_KEY = your actual secret key (mark it sensitive/secret)
-   - OPENROUTER_MODEL = openrouter/free (optional)
-6. Set the Vercel project name to `kattapai` if available. Click Deploy. Open the domain Vercel actually provides and test AI Stylist.
-7. If you added or changed environment variables after deployment, redeploy from the Vercel dashboard.
+Do not create a new Git repository or force push. If you already have the existing repository cloned, pull its latest main first, then copy the updated archive contents INTO that existing project folder (not a nested folder). Keep .git and your own .env.local intact. Do not copy the ZIP into Git. Review `git status` and `git diff`.
 
-Alternative: from this directory use `npx vercel` to sign in and create/preview a project, configure the key and optional model with Vercel's Environment Variables settings, then run `npx vercel --prod`. Never paste the key in any Git command or source code.
+Run:
+```
+git add .gitignore .env.example README.md package.json vercel.json dev.mjs api public test
+git diff --cached --stat
+git commit -m "Add KATTAPAI vision stylist"
+git push origin main
+```
 
-## Architecture
-Browser public/app.js -> POST /api/stylist -> api/stylist.mjs -> OpenRouter chat completions -> validated product IDs -> clickable catalog recommendations. Catalog is shared between backend and frontend. The API key is read exclusively from the server environment.
+Before pushing, confirm `git ls-files .env.local` prints nothing and .env.example has empty keys. Never commit a key.
 
-## Demo prompts
-- Suggest a casual college outfit under ₹2,000.
-- Find smart casual clothes for an interview.
-- Recommend a women's weekend outfit with a bag under ₹3,500.
-- I wear size M and prefer neutral colors. What fits my budget?
+In your existing Vercel project, go to Settings > Environment Variables and add:
+- OPENAI_API_KEY: actual secret key (Secret, Production)
+- OPENAI_MODEL: gpt-4o-mini (optional config)
+- OPENROUTER_API_KEY: optional secret for text fallback only; retain existing server-side variable if configured
+- OPENROUTER_MODEL: openrouter/free (optional config)
+- UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN: optional shared rate limiter (see below).
+
+Redeploy after adding variables. Test with a non-sensitive photo. The API key is only read server-side. Live model calls require billing, provider availability and your API key. 
+
+## Privacy and limits
+
+The frontend accepts JPG, PNG and WebP files up to 10 MB. Canvas resizing converts to JPEG and strips original metadata. The server checks request size, JPEG signature, frame dimensions and encoded size (max 1.8 MB JPEG), rejects remote URLs, requires explicit photo consent, and does not store photos or log the original photo. Responses API requests use store:false; this does not guarantee the provider has zero retention. OpenAI processes photos according to its API data policies; see https://developers.openai.com/api/docs/guides/your-data. Text and prior text chat context may go to OpenRouter if text fallback is enabled. Photos are never forwarded to that provider. Model advice is limited to visible styling, color and clothing; users should provide exact size and preferences rather than relying on inferred measurements.
+
+The built-in rate limit is 3 photo and 10 text requests per minute per client per server instance. It is NOT a distributed limit across Vercel's instances. For public paid usage, configure an Upstash Redis database with REST URL/token. Both environment variables enable atomic Redis counters with expiry, shared across instances, and the endpoint fails closed if Redis fails. Configure Vercel Firewall protection, authentication if appropriate, and provider spending/usage controls before broad deployment. No rate limiter by itself prevents all abuse. 
 
 ## Tests
-Run `npm test`. Tests cover catalog validity, input validation, missing-key handling, upstream rate-limit handling and filtering invalid recommendation IDs using a mocked API response. Local HTTP static and missing-key route smoke tests were performed. Live AI requires your own key and external connectivity; actual Vercel deployment and a visual browser test remain to be completed.
 
-## Production checklist
-This is an MVP: it has a sample catalog and demo checkout; no user authentication, database, payments, inventory, real orders or shipping. Add all of those before accepting purchases. The AI endpoint is public: before deploying for broad public use, add authentication or durable server-side rate limiting, configure an OpenRouter key spending limit/free model, and implement abuse monitoring. Model recommendations can still contain mistakes; the client renders prices from the catalog and never executes model text or HTML. Replace illustrative photos with owned/licensed product photos and review accessibility and brand name before launching commercially.
+`npm test` covers request validation, consent, image signature, input size, origin validation, configuration, OpenAI vision request structure, store:false, product ID filtering, text-only fallback, rate limiting, Redis failure and model refusal handling using mock providers. Actual provider calls and Vercel deployment must be tested after configuring secrets.
 
-Documentation:
-- https://openrouter.ai/docs/quickstart
-- https://openrouter.ai/openrouter/free
-- https://vercel.com/docs/functions/runtimes/node-js
-- https://vercel.com/docs/environment-variables
+The project remains a demonstration shop with illustrative product photos and no real checkout, authentication, inventory or database. Replace images with owned/licensed product images and add real store systems before accepting payments.
+
+Docs: https://developers.openai.com/api/docs/guides/images-vision
+https://developers.openai.com/api/docs/guides/structured-outputs
+https://vercel.com/docs/functions/limitations
